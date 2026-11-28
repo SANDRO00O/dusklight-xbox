@@ -17,7 +17,8 @@
   symbols/dusklight.sym, a deployment-content file that the repackaging build DOES pick up). This patch makes
   manifest::initialize() use that file when the descriptor in the exe is empty. The blob has its own header with
   the build id (PDB GUID + age) that is checked against the running image as before, so a file from another build
-  is rejected ("stale") and not used.
+  is rejected ("stale") and not used. Only the PDB GUID has to match (not the age): the repackaging build links the
+  same code again and bumps the age (hardware log 2026-11-29: ...01000000 vs ...02000000).
 
   Idempotent (marker dusk_xbox_symdb_file). Exits 1 when an anchor does not match exactly once.
   src/dusk/mods/manifest.cpp is in $alwaysFresh of Cache-Mtimes.ps1.
@@ -120,12 +121,28 @@ $r4 = @'
                                                 : static_cast<size_t>(s_symdbDescriptor.size);
 '@
 
+$r5 = @'
+    // dusk_xbox_symdb_file: the blob in symbols/dusklight.symdb comes from the exe of the FIRST build; the repackaging
+    // build links the same code again (same PDB GUID) and only bumps the PDB age, which is part of the build id
+    // (log of 2026-11-29: built for ...01000000, running image ...02000000). Same GUID = same link, so the file is
+    // accepted. A different GUID is still rejected as stale.
+    const bool dskSameGuid = !s_dskFileBlob.empty() && imageId.size() >= 16 &&
+        header.buildIdLen == imageId.size() && std::memcmp(imageId.data(), header.buildId, 16) == 0;
+    if (dskSameGuid && std::memcmp(imageId.data(), header.buildId, imageId.size()) != 0) {
+        Log.info("symbol manifest file differs from the running image only in the PDB age ({} vs {}); using it",
+            hex_string(header.buildId, header.buildIdLen), hex_string(imageId.data(), imageId.size()));
+    }
+    if (!dskSameGuid && (imageId.size() != header.buildIdLen ||
+        std::memcmp(imageId.data(), header.buildId, imageId.size()) != 0))
+'@
+
 $edits = @(
     @{ P = '(?m)^#include <zstd\.h>(?=\r?$)'; R = $r0.TrimEnd() },
     @{ P = '(?m)^void initialize\(\) \{(?=\r?$)'; R = $r1.TrimEnd() },
     @{ P = '(?m)^    if \(s_symdbDescriptor\.rva == 0\) \{\r?\n        Log\.info\("no symbol manifest embedded; by-name resolution unavailable"\);\r?\n        return;\r?\n    \}(?=\r?$)'; R = $r2.TrimEnd() },
     @{ P = '(?m)^    const auto\* blob = reinterpret_cast<const uint8_t\*>\(imageBase \+ s_symdbDescriptor\.rva\);(?=\r?$)'; R = $r3.TrimEnd() },
-    @{ P = '(?m)^    const auto blobLen = static_cast<size_t>\(s_symdbDescriptor\.size\);(?=\r?$)'; R = $r4.TrimEnd() }
+    @{ P = '(?m)^    const auto blobLen = static_cast<size_t>\(s_symdbDescriptor\.size\);(?=\r?$)'; R = $r4.TrimEnd() },
+    @{ P = '(?m)^    if \(imageId\.size\(\) != header\.buildIdLen \|\|\r?\n        std::memcmp\(imageId\.data\(\), header\.buildId, imageId\.size\(\)\) != 0\)(?=\r?$)'; R = $r5.TrimEnd() }
 )
 $ok = $true
 foreach ($e in $edits) {
