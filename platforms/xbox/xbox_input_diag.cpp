@@ -92,6 +92,13 @@ void SampleSdl(std::string& last, bool force) {
              (init & SDL_INIT_SENSOR) != 0);
     state += line;
 
+    if ((init & SDL_INIT_VIDEO) != 0) {
+        const char* kbHint = SDL_GetHint("SDL_ENABLE_SCREEN_KEYBOARD");
+        snprintf(line, sizeof(line), "keyboard: SDL_HasKeyboard=%d SDL_HasScreenKeyboardSupport=%d hint SDL_ENABLE_SCREEN_KEYBOARD=%s\n",
+                 SDL_HasKeyboard() ? 1 : 0, SDL_HasScreenKeyboardSupport() ? 1 : 0, kbHint != nullptr ? kbHint : "(unset)");
+        state += line;
+    }
+
     if ((init & SDL_INIT_JOYSTICK) != 0) {
         int nj = 0;
         SDL_JoystickID* joys = SDL_GetJoysticks(&nj);
@@ -240,6 +247,11 @@ void dusk_xbox_input_diag_start(const wchar_t* dir) {
     // WGI is the only physical-controller driver in the UWP build, so without this SDL never sees a pad
     // even though Windows.Gaming.Input reports "Xbox One Game Controller". Must be set before SDL_Init.
     SDL_SetHint("SDL_JOYSTICK_WGI", "1");
+    // On-screen keyboard (mods page search, other text fields): SDL_StartTextInputWithProperties shows it only when
+    // SDL_ENABLE_SCREEN_KEYBOARD is "1", or unset/"auto" AND SDL_HasKeyboard() is false (SDL_video.c,
+    // AutoShowingScreenKeyboard). Reported: the search field never shows a keyboard on the console. Force it on; the
+    // WinRT driver (SDL_winrtkeyboard.cpp) then calls InputPane::TryShow(), which opens the system keyboard.
+    SDL_SetHint("SDL_ENABLE_SCREEN_KEYBOARD", "1");
     if (dir == nullptr) {
         return;
     }
